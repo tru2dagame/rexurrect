@@ -149,6 +149,8 @@ impl SessionView {
 pub struct WindowView {
     pub window_id: String,
     pub label: String,
+    #[serde(default)]
+    pub focused_block_id: Option<String>,
     pub layers: Vec<LayerView>,
 }
 

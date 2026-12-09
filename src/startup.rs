@@ -23,7 +23,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
-use crate::snapshot::{SavedBlock, SavedSession};
+use crate::snapshot::{SavedBlock, SavedLayout, SavedSession, SavedWindow};
 use crate::state::{self, StateDir};
 use crate::timestamp::Timestamp;
 
@@ -92,6 +92,41 @@ impl StartingSessions {
             block_ids,
         };
         self.sessions.insert(session_id.to_string(), session);
+    }
+
+    /// Records only the replaced panes in a preserved session. The entries
+    /// are always matched by ID, so save still reads the live window layout
+    /// and captures every other pane normally.
+    pub fn record_blocks(
+        &mut self,
+        session_id: &str,
+        snapshot: &str,
+        saved: &SavedSession,
+        blocks: Vec<(String, SavedBlock)>,
+    ) {
+        let (block_ids, windows) = blocks
+            .into_iter()
+            .map(|(id, block)| {
+                (
+                    id,
+                    SavedWindow {
+                        label: None,
+                        layout: SavedLayout::Block(block),
+                        floating: Vec::new(),
+                    },
+                )
+            })
+            .unzip();
+        self.record(
+            session_id,
+            snapshot,
+            SavedSession {
+                label: saved.label.clone(),
+                lineage: saved.lineage.clone(),
+                windows,
+            },
+            Some(block_ids),
+        );
     }
 
     /// Forgets the sessions whose window has closed by `now`, or that

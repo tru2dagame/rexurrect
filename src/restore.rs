@@ -1,5 +1,7 @@
 //! `rexurrect restore`: recreate a snapshot's sessions, the latest by default.
 
+mod preserve;
+
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::PathBuf;
@@ -37,6 +39,9 @@ pub struct RestoreOptions {
     /// Replace each saved session's live session instead of skipping it
     /// (ADR-0008): create the saved session, then close the live one.
     pub force: bool,
+    /// The first init.lua run of this Rex instance, where native resume
+    /// takes priority over the normal forced replacement.
+    pub at_server_start: bool,
     /// The block this restore runs in (`REX_BLOCK`). With `force`, the
     /// session holding it is closed last, once the restore has finished.
     pub own_block: Option<String>,
@@ -93,6 +98,13 @@ pub enum Outcome {
         /// of a snapshot taken before this server instance started.
         carried_over: bool,
     },
+    /// Rex's own restored session, with any eligible shells given their old output.
+    Preserved {
+        label: String,
+        session_id: String,
+        replayed: usize,
+        notes: Vec<String>,
+    },
     Failed {
         label: String,
         error: String,
@@ -123,6 +135,13 @@ pub struct RestoreReport {
 }
 
 impl RestoreReport {
+    pub fn preserved_sessions(&self) -> impl Iterator<Item = &str> {
+        self.outcomes.iter().filter_map(|outcome| match outcome {
+            Outcome::Preserved { session_id, .. } => Some(session_id.as_str()),
+            _ => None,
+        })
+    }
+
     /// Prints the report to `out`, logs each session that failed as a
     /// failure of `command`, and returns how the run should exit: non-zero
     /// if any session failed. Every command that restores ends this way.
@@ -172,9 +191,9 @@ impl RestoreReport {
     }
 
     /// Whether restore skipped a session Rex carried over. Rex's copy is
-    /// still live, without its scrollback or programs, so such a restore
-    /// doesn't count as restoring the server instance: a save after it
-    /// backs off rather than replace the latest snapshot with the copy.
+    /// still live, so a manual restore that skipped it doesn't count as
+    /// resolving that instance. A later save keeps the previous snapshot
+    /// until its old scrollback can be recovered or the user accepts it.
     fn skipped_a_carried_over_session(&self) -> bool {
         self.outcomes.iter().any(|o| {
             matches!(
@@ -266,6 +285,20 @@ impl RestoreReport {
                     live_session_id,
                     ..
                 } => writeln!(out, "skipped  {label}  (live as {live_session_id})")?,
+                Outcome::Preserved {
+                    label,
+                    session_id,
+                    replayed,
+                    notes,
+                } => {
+                    writeln!(
+                        out,
+                        "preserved  {label}  {session_id} ({replayed} shell pane(s) replayed)"
+                    )?;
+                    for note in notes {
+                        writeln!(out, "  {note}")?;
+                    }
+                }
                 Outcome::Failed { label, error, .. } => writeln!(out, "failed   {label}: {error}")?,
             }
         }
@@ -469,6 +502,10 @@ fn restore_sessions(
         .iter()
         .filter_map(|saved| live.get(&saved.lineage).cloned())
         .collect();
+    // An unavailable capability query cannot authorize closing live panes.
+    let native_startup = options.at_server_start
+        && !matched.is_empty()
+        && rex.supports_program_resume().unwrap_or(true);
     let matched = || matched.iter().map(String::as_str);
     let (carried_over, own_session) = if options.force {
         let own_session = match &options.own_block {
@@ -508,6 +545,26 @@ fn restore_sessions(
     };
     for saved in selected {
         let label = saved.label.clone();
+        if native_startup && let Some(session_id) = live.get(&saved.lineage) {
+            let (shells, notes) = if taken_in_an_earlier_instance(&snapshot, server) {
+                preserve::replay_shells(rex, server, session_id, saved, &creating.replay)
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            report.outcomes.push(Outcome::Preserved {
+                label,
+                session_id: session_id.clone(),
+                replayed: shells.len(),
+                notes,
+            });
+            if !shells.is_empty() {
+                creating
+                    .starting
+                    .record_blocks(session_id, &snapshot_id, saved, shells);
+                creating.starting.save()?;
+            }
+            continue;
+        }
         let replacing = match live.get(&saved.lineage) {
             None => None,
             Some(live_session_id) if options.force => Some(live_session_id.clone()),

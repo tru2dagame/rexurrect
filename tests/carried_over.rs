@@ -387,14 +387,18 @@ fn auto_restore(env: &TestEnv, server: &Server) -> String {
 }
 
 #[test]
-fn auto_restore_at_server_start_replaces_carried_over_sessions() {
+fn auto_restore_at_server_start_replaces_carried_over_sessions_on_older_rex() {
     let env = TestEnv::new();
     env.write_config("app_session_watch = 1\n");
     let stub = RexStub::new(&env);
     let server = env.server().shown_as(stub.dir().join("rex")).start();
     let [a, b] = two_saved_sessions(&env, &server);
     // Only now does the server look restarted.
-    let stub = stub.rewrite_when("server.status", "{", &restart_sed(LATER, 1));
+    let stub = stub
+        .rewrite_when("server.status", "{", &restart_sed(LATER, 1))
+        .answer("help.all", &serde_json::json!({
+            "block_types": [{"creator": "com.superlogical.terminal", "methods": [{"name": "process"}]}]
+        }));
 
     let entry = auto_restore(&env, &server);
 

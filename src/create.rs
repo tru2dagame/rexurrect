@@ -117,7 +117,7 @@ fn create_layout(
     }
 }
 
-fn create_block(block: &SavedBlock, input: Option<String>, replay: &Replay) -> CreateBlock {
+pub fn create_block(block: &SavedBlock, input: Option<String>, replay: &Replay) -> CreateBlock {
     let mut options = TerminalOptions {
         cwd: Some(block.working_directory.clone()),
         initial_input: input,

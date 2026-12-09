@@ -25,8 +25,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use serde::Serialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::account;
@@ -34,8 +34,9 @@ use crate::error::{Error, Result};
 use crate::settings;
 
 use api::{
-    CreateSession, CreatedSession, FormatArgs, NewLayer, NewLayerResult, ServerStatus, SessionList,
-    SessionSummary, SessionView, TerminalBlob, TerminalFormat, TerminalProcess, TerminalPwd,
+    CreateLayout, CreateSession, CreatedSession, CreatedWindow, FormatArgs, NewLayer,
+    NewLayerResult, ServerStatus, SessionList, SessionSummary, SessionView, TerminalBlob,
+    TerminalFormat, TerminalProcess, TerminalPwd,
 };
 
 /// Rex measures this limit after JSON string escaping. Leave ample room for
@@ -384,6 +385,42 @@ impl Rex {
         self.call("session.new_layer", request)
     }
 
+    pub fn new_unfocused_window(
+        &self,
+        session_id: &str,
+        layout: &CreateLayout,
+    ) -> Result<CreatedWindow, RexError> {
+        self.call(
+            "session.new_window",
+            &json!({ "session_id": session_id, "layout": layout, "focus": false,
+                     "window_label": "rexurrect scrollback" }),
+        )
+    }
+
+    pub fn swap_blocks(&self, session_id: &str, block: &str, other: &str) -> Result<(), RexError> {
+        let _: IgnoredAny = self.call(
+            "session.swap_blocks",
+            &json!({ "session_id": session_id, "block_id": block, "other_block_id": other }),
+        )?;
+        Ok(())
+    }
+
+    pub fn close_block(&self, session_id: &str, block: &str) -> Result<(), RexError> {
+        let _: IgnoredAny = self.call(
+            "block.close",
+            &json!({ "session_id": session_id, "block_id": block }),
+        )?;
+        Ok(())
+    }
+
+    pub fn focus_block(&self, session_id: &str, block: &str) -> Result<(), RexError> {
+        let _: IgnoredAny = self.call(
+            "session.focus_block",
+            &json!({ "session_id": session_id, "block_id": block }),
+        )?;
+        Ok(())
+    }
+
     /// Makes `window_id` the session's active window. Like
     /// `destroy_session`, no client needs to be attached.
     pub fn focus_window(&self, session_id: &str, window_id: &str) -> Result<(), RexError> {
@@ -414,6 +451,65 @@ impl Rex {
         block_id: &str,
     ) -> Result<TerminalProcess, RexError> {
         self.block_method(session_id, block_id, "process", json!({}))
+    }
+
+    /// A trusted record is grounds to keep the pane. No record is not
+    /// evidence that Rex has finished launching the saved command.
+    pub fn terminal_has_resume_record(
+        &self,
+        session_id: &str,
+        block_id: &str,
+    ) -> Result<bool, RexError> {
+        #[derive(Deserialize)]
+        struct Records {
+            records: Option<Vec<Record>>,
+        }
+        #[derive(Deserialize)]
+        struct Record {
+            #[serde(default)]
+            chosen: bool,
+            #[serde(default)]
+            trusted: bool,
+        }
+        let records: Records =
+            self.block_method(session_id, block_id, "program_resume_records", json!({}))?;
+        Ok(records
+            .records
+            .unwrap_or_default()
+            .iter()
+            .any(|r| r.chosen && r.trusted))
+    }
+
+    pub fn supports_program_resume(&self) -> Result<bool, RexError> {
+        #[derive(Deserialize)]
+        struct Help {
+            block_types: Vec<BlockType>,
+        }
+        #[derive(Deserialize)]
+        struct BlockType {
+            creator: String,
+            methods: Vec<Method>,
+        }
+        #[derive(Deserialize)]
+        struct Method {
+            name: String,
+        }
+        let help: Help = self.call("help.all", &json!({}))?;
+        let terminal = help
+            .block_types
+            .iter()
+            .find(|block| {
+                block.creator == "com.superlogical.terminal"
+                    && block.methods.iter().any(|method| method.name == "process")
+            })
+            .ok_or_else(|| RexError::UnexpectedOutput {
+                method: "help.all".into(),
+                detail: "missing terminal methods".into(),
+            })?;
+        Ok(terminal
+            .methods
+            .iter()
+            .any(|method| method.name == "program_resume_records"))
     }
 
     /// The terminal `format` method: the block's whole scrollback and screen,

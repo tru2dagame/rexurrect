@@ -1,5 +1,7 @@
 # Replace the sessions Rex carried over
 
+See [ADR-0011](0011-preserve-programs-during-startup-restore.md) for the startup behavior after Rex added Program Resume.
+
 Rex builds with API revision 9 bring a server's sessions back by themselves when it starts. The sessions keep their IDs and their blocks' IDs, but not their scrollback or their programs. Every carried-over session then matches its saved session's lineage (ADR-0001), so restore skipped them all, counted the server instance as restored, and the next save replaced the latest snapshot with the bare copies. rexurrect now **replaces** them: it creates the saved session from the snapshot through the normal restore path, then closes Rex's copy, creating before closing so that a failed create leaves Rex's copy in place. Auto-restore does this by default, with no setting, but only when init.lua ran at server start (`server.status` `config.generation` is 1), never on a `rex config reload`. `restore --force` does the same on request. Neither tries to recognise Rex's copies: at server start auto-restore owns the server, and `--force` is the user saying so. Only save, which runs in the background whenever its timer fires, looks for a carried-over session: a live block that's also in a snapshot taken before the server instance started. When it finds one, it backs off without restoring or saving, so an existing snapshot is never replaced with Rex's bare copies. A plain `restore` skips carried-over sessions without counting the instance as restored. Settled in issue #82.
 
 ## Considered Options

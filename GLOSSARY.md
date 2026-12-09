@@ -7,7 +7,7 @@ A standalone tool that saves Rex sessions and recreates them after the Rex serve
 ### Rex
 
 **Server**:
-The Rex process that owns every session on a machine. When it stops, its sessions' programs and scrollback are gone; Rex may bring the sessions themselves back when it starts again (see **Carried-over session**).
+The Rex process that owns every session on a machine. When it stops, running processes and scrollback are lost. At startup Rex may bring sessions back and restart programs through Program Resume (see **Carried-over session**).
 
 **Server instance**:
 One run of the server, from start to stop. Rex gives each one its own ID. A session lives in one instance only, unless Rex carries it over into the next.
@@ -123,27 +123,30 @@ rexurrect's record of which lineage each restored session belongs to. A live ses
 _Avoid_: lineage (that's the chain of sessions), lineage file
 
 **Startup window**:
-The first two minutes after restore creates a session, while its blocks' shells may still be starting. A save in it saves the session's blocks as restore created them, except a block the recorder has recorded a command in since.
+The first two minutes after restore creates a session or replaces an individual shell, while the new shells may still be starting. A save in it saves the new blocks as restore created them, except a block the recorder has recorded a command in since.
 
 **Skipped session**:
 A saved session that restore doesn't create because a session of its lineage is already live. A live session with the same label but a different lineage doesn't count.
 
 **Carried-over session**:
-A live session Rex brought back by itself when its server started, keeping its ID and its blocks' IDs but not their scrollback or programs. rexurrect knows one by a block that's also in a snapshot taken before the server instance started.
+A live session Rex brought back by itself when its server started, keeping its ID and its blocks' IDs. Its programs may be restarted by Rex. rexurrect knows one by a block that's also in a snapshot taken before the server instance started.
 _Avoid_: Rex-restored session, native session
 
 **Replaced session**:
-A live session of a saved session's lineage that restore closed after creating the saved session again in its place. Auto-restore replaces at server start; `restore --force` replaces on request.
+A live session of a saved session's lineage that restore closed after creating the saved session again in its place. At server start, auto-restore replaces carried-over sessions on Rex builds that predate Program Resume. `restore --force` replaces on request.
 _Avoid_: forced session, overwritten session
 
+**Preserved session**:
+A matching live session auto-restore keeps at server start when Rex supports Program Resume. Auto-restore may replace an individual carried-over plain shell in that session to print its saved scrollback. The session ID, other block IDs and their programs stay intact.
+
 **Unrestored server instance**:
-A server instance rexurrect hasn't restored into yet. Save restores before saving from one, so a freshly started server never replaces the latest snapshot. If it holds carried-over sessions, save neither restores nor saves: it leaves them for auto-restore or `restore --force` to replace.
+A server instance rexurrect hasn't handled yet. Save restores before saving from one, so a freshly started server never replaces the latest snapshot. If it holds carried-over sessions, plain save leaves them for auto-restore to handle, `restore --force` to replace, or `save --force` to accept.
 
 **Auto-restore**:
 A restore that runs by itself once per server instance, as soon as the server is ready.
 
 **App session**:
-A session the Rex app creates on its own when it finds the server with no sessions: an untouched session with a label Rex generated. Auto-restore closes one while it's still untouched.
+A session the Rex app creates on its own when it finds the server with no sessions: an untouched session with a label Rex generated. After creating sessions, auto-restore looks for an untouched session it neither created nor preserved and closes it.
 _Avoid_: extra session, empty session, default session
 
 ### Resuming

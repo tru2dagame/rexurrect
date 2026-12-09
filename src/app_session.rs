@@ -69,6 +69,7 @@ pub fn close_app_session(
     state: &StateDir,
     server: &ServerStatus,
     config: &Config,
+    preserved: &[String],
 ) -> Watched {
     let deadline = Instant::now() + config.app_session_watch;
     loop {
@@ -79,7 +80,9 @@ pub fn close_app_session(
             Err(RexError::NotRunning { .. }) => return Watched::ServerStopped,
             Err(_) => {}
             Ok(live) => {
-                if let Ok(Some(found)) = find_app_session(rex, state, server, config, &live) {
+                if let Ok(Some(found)) =
+                    find_app_session(rex, state, server, config, &live, preserved)
+                {
                     return match rex.destroy_session(&found.session_id) {
                         Ok(()) => Watched::Closed(found),
                         Err(e) => Watched::CloseFailed(found, e),
@@ -104,6 +107,7 @@ fn find_app_session(
     server: &ServerStatus,
     config: &Config,
     live: &[SessionSummary],
+    preserved: &[String],
 ) -> Result<Option<AppSession>> {
     // Read at every look: a restore run by hand meanwhile records the
     // sessions it creates here.
@@ -120,7 +124,9 @@ fn find_app_session(
         config.programs.clone(),
     )?;
     for summary in live {
-        if lineages.is_restored_session(&summary.session_id) {
+        if preserved.contains(&summary.session_id)
+            || lineages.is_restored_session(&summary.session_id)
+        {
             continue;
         }
         let view = rex.view_session(&summary.session_id)?;

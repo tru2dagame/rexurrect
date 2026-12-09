@@ -223,19 +223,24 @@ have. Kill the live one first, or use `--force`, if that's what you want.
 
 ### Sessions Rex carries over
 
-Newer Rex builds bring a server's sessions back by themselves when it starts, with their windows
-and layouts but without their scrollback or the programs that ran in them. rexurrect would see
-each as still live and skip it, so it **replaces** them instead: it creates the saved session
-from the snapshot, exactly as any restore does (scrollback, resumed programs and all), and only
-then closes Rex's copy. If creating it fails, Rex's copy stays. Replaced sessions get new
-session and block IDs, as every restored session does. See
-[ADR-0008](docs/adr/0008-replace-sessions-rex-carried-over.md).
+Rex brings sessions, windows and block IDs back after a server restart. It can also restart
+programs such as Claude Code through
+[Program Resume](https://www.superlogical.com/rex/docs/features/session-restore).
+rexurrect uses its own snapshot for shell scrollback.
 
-- **Auto-restore** replaces them at the server's start, with no setting: the copies you see in
-  the Rex app for the first few seconds are closed then, so anything you type into one before
-  that is lost. On a `rex config reload` it never replaces anything.
-- **`restore --force`** does the same by hand, for every saved session that's live, whether Rex
-  brought it back or not. It combines with `--snapshot`, `--session` (only that label's sessions
+- **Auto-restore** at server start keeps matching live sessions on Rex builds that support
+  Program Resume. It replaces a block only when it can identify it as a plain local shell and
+  the snapshot has scrollback for that exact block ID. The new shell prints the saved output
+  above its prompt without typing a command. The session, layout, other blocks and their programs
+  stay in place. Blocks running programs, remote blocks and blocks whose state is uncertain keep
+  their existing terminals. Any saved output for those blocks stays in the older snapshot under
+  normal retention.
+  If Rex reports that it lacks Program Resume, auto-restore recreates the whole session and
+  closes Rex's copy. The recreated session and all its blocks get new IDs. On `rex config reload`,
+  auto-restore skips already-live sessions. See
+  [ADR-0011](docs/adr/0011-preserve-programs-during-startup-restore.md).
+- **`restore --force`** replaces each matching live session in full, including sessions Rex
+  brought back. It combines with `--snapshot`, `--session` (only that label's sessions
   are replaced) and `--dry-run` (it prints `would replace` lines and changes nothing). It prints
   `replaced  <label>  <new session>  (closed <old session>)` for each. Run from inside a session
   it replaces, it closes that one last, once everything else is done and its report is in
@@ -243,26 +248,27 @@ session and block IDs, as every restored session does. See
 - **A plain `restore`** still skips them, and says so: `skipped  <label>  (carried over by Rex;
   --force replaces it)`. It doesn't count as restoring the server, so the next save doesn't
   either (next point).
-- **`save`** on a freshly started server that still holds Rex's copies saves nothing: it leaves
-  `latest.json` alone, exits non-zero and logs that the sessions need replacing, so an autosave
-  never replaces your latest snapshot with copies that have lost their scrollback. Run
-  `save --force` to accept the current sessions instead. Autosaves resume after a forced save
-  or after auto-restore or `restore --force` has replaced the carried-over sessions.
+- **`save`** on a freshly started server with carried-over sessions leaves `latest.json` alone
+  and exits non-zero until rexurrect has handled the instance. This keeps autosave from replacing
+  your latest snapshot with copies that have lost their scrollback. After auto-restore, normal
+  saves continue even if it kept some live sessions. Without auto-restore,
+  use `save --force` to accept the current sessions or `restore --force` to replace them.
 
 rexurrect knows Rex's copy of a session by its blocks: Rex keeps their IDs, so a live block
 that's in a snapshot taken before the server started can only have been carried over by Rex.
 
-A block that can't come back as it was still comes back as a shell, so the layout around it
-stays intact. A block whose directory no longer exists opens in your home directory. A block
-that isn't a shell block, a block on another host, and a window whose blocks have all floated
-come back as a plain shell in your home directory. Floating blocks aren't saved.
+When recreating a whole session, rexurrect substitutes a shell for any block it cannot restore
+as it was, so the surrounding layout stays intact. A block whose directory no longer exists opens
+in your home directory. A block that isn't a shell block, a block on another host, and a window
+whose blocks have all floated come back as a plain shell in your home directory.
 
-Each restored block's last command is typed at its prompt but **never run**: press Enter to
-resume, edit it, or clear it. Only single-line commands are typed; a block with no last
-command gets an empty prompt. A restored block keeps its last command through later saves and
-restores until the recorder records something new in it or, without the recorder, until a save
-sees a program running in it. A block that was running a program rexurrect can resume (Neovim,
-say) gets the program's resume command typed instead: see [Resuming programs](#resuming-programs).
+When rexurrect recreates a whole session, each restored block's last command is typed at its
+prompt. Press Enter to run it, edit it, or clear it. Only single-line commands are typed. A block
+with no last command gets an empty prompt. A restored block keeps its last command through later
+saves and restores until the recorder records something new. Without the recorder, the command
+lasts until a save sees a program running in the block. A block that was running a program rexurrect
+can resume (Neovim, say) gets the program's resume command typed instead. See
+[Resuming programs](#resuming-programs).
 
 Each restored block also shows its scrollback, the output it held at save time, above the
 `Last login:` line and the new prompt, styles included. It wraps to the block's current width
@@ -323,14 +329,15 @@ directory, last command and scrollback. Their shells may still be starting then:
 config may still be running, and the scrollback may still be printing, so reading them as they
 are would save the startup instead. A block the recorder records a command in during those two
 minutes is saved as it is. A session whose new blocks restore couldn't tell apart is saved as it
-was in the snapshot it came from. The snapshot's scrollback is kept for those two minutes even if
-retention removes the snapshot itself.
+was in the snapshot it came from. The same startup window applies to individual shells replaced
+in a preserved session. Other blocks in that session are captured as they are. The snapshot's
+scrollback is kept for those two minutes even if retention removes the snapshot itself.
 
-After a server restart, the first `save` restores before it saves, unless a `restore` already
-ran on that server. A save that runs on a freshly started server (an autosave, say) therefore
-can't replace your latest snapshot with a near-empty one. A save on a server already restored
-into never restores again, even if you've killed restored sessions since. On a server that still
-holds sessions Rex carried over, it neither restores nor saves (see
+After a server restart, the first `save` restores before it saves, unless rexurrect already
+handled that server instance. A save that runs on a freshly started server (an autosave, say)
+therefore can't replace your latest snapshot with a near-empty one. A save on a server already
+handled never restores again, even if you've killed restored sessions since. On an unhandled server
+that still holds sessions Rex carried over, it neither restores nor saves (see
 [Sessions Rex carries over](#sessions-rex-carries-over)). A `--dry-run` or
 `--session` restore doesn't count, because it leaves sessions out: a save after it would replace
 your latest snapshot without the other sessions. Restoring a whole older snapshot does count.
@@ -941,11 +948,11 @@ The server runs `init.lua` when it starts, and again on every `rex config reload
 `rexurrect auto-restore`, which returns at once, because the server can't answer anything
 until `init.lua` has finished, and carries on in the background:
 
-- It waits for the server to be ready, then restores the latest snapshot into it the way
-  `restore` does. At the server's start, saved sessions that are live (the ones Rex carried
-  over, without their scrollback or programs) are replaced, as `restore --force` replaces them
-  (see [Sessions Rex carries over](#sessions-rex-carries-over)). On a config
-  reload they're skipped, so nothing is duplicated.
+- It waits for the server to be ready, then restores missing sessions from the latest snapshot.
+  At server start it also handles [sessions Rex carries over](#sessions-rex-carries-over). On Rex
+  builds with Program Resume, it keeps those sessions and restores saved output to plain shells
+  where possible.
+  On a config reload it skips already-live sessions.
 - It restores once per server instance. On a config reload, or on a server that `restore` or a
   `save` already restored into (see [Usage](#usage)), it restores nothing, so sessions you killed
   stay gone. Adding the line and running `rex config reload` restores into the running server
@@ -955,9 +962,9 @@ until `init.lua` has finished, and carries on in the background:
   process's command line, uses it only once the server there reports the right process ID, and
   then names it explicitly in every call. It runs the `rex` that the server itself runs.
 - It's silent. Its output is discarded, and each run adds one line to `rexurrect.log` saying
-  which server it restored into and what it created, replaced and skipped, and the app session
-  it closed (next point), that there was nothing to do, or why it gave up, plus a line for each
-  failure.
+  which server it restored into, what it created, replaced, preserved or skipped, and which app
+  session it closed (next point). It also reports when there was nothing to do or why it gave up,
+  plus a line for each failure.
   A run that created sessions adds its line once it stops looking for the app session, up to
   30 seconds after restoring. If the server isn't ready within 60 seconds, it gives up and
   logs that. Set `ready_timeout` (seconds) in the [config file](#settings) to wait longer. A
@@ -966,13 +973,13 @@ until `init.lua` has finished, and carries on in the background:
 - The Rex app creates a session of its own when it finds the server with no sessions, even
   while auto-restore is creating yours, so every restart would leave this app session, untouched,
   beside them. Once auto-restore has created sessions, it closes that app session: it looks for 30
-  seconds after restoring, and closes the first live session it finds that restore didn't
-  create and that's untouched (see [Glossary](GLOSSARY.md)), the earliest if there are several
+  seconds after restoring, and closes the earliest untouched session that auto-restore neither
+  created nor preserved (see [Glossary](GLOSSARY.md)), if it finds one
   (`app_session_watch` in the [config file](#settings) sets how long it looks). It
   closes at most one per server instance, and names it in `rexurrect.log`. A session you open
   yourself in those 30 seconds and haven't used yet looks just like the app's, so if the app's
-  doesn't turn up first, yours is closed instead. This unchanged cleanup heuristic uses
-  metadata and does not establish whether the terminal has useful output. An app
+  doesn't turn up first, yours is closed instead. The heuristic checks session metadata and
+  cannot tell whether the terminal has useful output. An app
   session that turns up after the 30 seconds is left alone and is included in future saves
   like any other session with a window. Only auto-restore closes it: `restore` and the restore
   a `save` runs first never close an app session. See

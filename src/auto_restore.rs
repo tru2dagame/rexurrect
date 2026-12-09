@@ -9,7 +9,8 @@
 //! The background run waits for the server to be ready, then restores into
 //! it unless rexurrect already has: once per server instance, so a config
 //! reload restores nothing. At the server's start (init.lua's first run in
-//! it), it replaces the sessions Rex carried over (ADR-0008). If that
+//! it), it restores scrollback for sessions Rex carried over. A session
+//! that may contain a native-resumed program is kept. If restore
 //! created sessions, it then closes the app session (see [`app_session`]).
 //! It logs the outcome either way, since nobody sees its output.
 //!
@@ -176,11 +177,11 @@ fn restore_when_ready(pid: u32) -> Result<ExitCode> {
     // Read again under the lock: the instance to restore into is whichever
     // the server is running once it's this run's turn.
     let server = ready.rex.server_status()?;
-    // Sessions live at the server's start are Rex's copies of the saved
-    // ones (ADR-0008): replaced. A config reload runs init.lua again in a
-    // server the user may have been working in: nothing is replaced then.
+    // At startup, restore handles live sessions according to the server's
+    // Program Resume capability. Reloading config only restores missing sessions.
     let options = RestoreOptions {
         force: server.config.generation == 1,
+        at_server_start: server.config.generation == 1,
         ..RestoreOptions::default()
     };
     let restored = restore::restore_unrestored_instance(
@@ -189,6 +190,11 @@ fn restore_when_ready(pid: u32) -> Result<ExitCode> {
     // The instance is recorded as restored by now. A save or restore that
     // starts while this run looks for the app session needn't wait for it.
     drop(lock);
+    let preserved: Vec<_> = restored
+        .iter()
+        .flat_map(RestoreReport::preserved_sessions)
+        .map(str::to_owned)
+        .collect();
     let created = restored
         .as_ref()
         .is_some_and(RestoreReport::created_a_session);
@@ -204,7 +210,7 @@ fn restore_when_ready(pid: u32) -> Result<ExitCode> {
         }
     };
     if created {
-        match app_session::close_app_session(&ready.rex, &state, &server, &config) {
+        match app_session::close_app_session(&ready.rex, &state, &server, &config, &preserved) {
             Watched::Closed(session) => outcome.push_str(&format!("\nclosed {session}")),
             Watched::NoneFound => {}
             Watched::ServerStopped => {
